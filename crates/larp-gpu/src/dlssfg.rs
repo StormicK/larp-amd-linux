@@ -202,6 +202,13 @@ fn can(generator: Generator) -> bool {
 
 /// The most frames `generator` can generate to one of the title's, or why
 /// it cannot in this run.
+fn effective_offered(generator: Generator, raw_most: u32) -> u32 {
+    match generator {
+        Generator::Dlss => crate::mfg::effective_max_generated(raw_most).clamp(1, MOST_GENERATED),
+        _ => raw_most,
+    }
+}
+
 fn offered_by(generator: Generator) -> Result<u32, String> {
     if let Some(why) = GAVE_UP[generator.index()].get() {
         return Err(format!("given up for the rest of the run: {why}"));
