@@ -360,7 +360,9 @@ fn parse_keep_drawn_pipelines(value: Option<&str>) -> bool {
 fn keep_drawn_pipelines_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        let preload = std::env::var_os("LARP_PRELOAD").is_some_and(|v| v != "0");
+        // The same reading as the preload run's own check (`preload_asked`),
+        // so `LARP_PRELOAD=0 ` (cmd keeps the space) is a normal run here too.
+        let preload = preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref());
         !preload && parse_keep_drawn_pipelines(std::env::var("LARP_KEEP_DRAWN_PIPELINES").ok().as_deref())
     })
 }
@@ -508,27 +510,60 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     }
     if p.made.get().is_none() {
         start(p, REQUESTED);
-        if !p.lasting()
-            && !p.dropped_once.load(Ordering::Relaxed)
-            && let Some(budget) = pipeline_wait_budget()
-        {
-            wait_budgeted(p, frame, budget);
-            if p.made.get().is_none() {
-                // This pipeline has now lost a draw to the budget once;
-                // the next ask waits in full (below), so an unknown
-                // one-time draw can only be lost once, never forever.
-                p.dropped_once.store(true, Ordering::Relaxed);
+        match budgeted_wait(
+            p.lasting(),
+            p.base.is_some(),
+            p.dropped_once.load(Ordering::Relaxed),
+            pipeline_wait_budget(),
+        ) {
+            BudgetedWait::SkipQuadVariant => {
+                // `quad_mask` variant: `draw::State::quad_pipeline` seamlessly falls
+                // back to the already-compiled `base` pipeline while workers compile
+                // this variant in the background. Spend 0 ms of the frame's wait
+                // budget so normal pipelines keep the full budget.
             }
-        } else if waits_for_all() {
-            wait_for(p, frame);
-        } else {
-            wait(p, frame);
-            if p.made.get().is_none() && p.lasting() && p.asked.load(Ordering::Relaxed) == frame {
-                wait_lasting(p, frame);
+            BudgetedWait::Wait(budget) => {
+                wait_budgeted(p, frame, budget);
+                if p.made.get().is_none() {
+                    // This pipeline has now lost a draw to the budget once;
+                    // the next ask waits in full (below), so an unknown
+                    // one-time draw can only be lost once, never forever.
+                    p.dropped_once.store(true, Ordering::Relaxed);
+                }
+            }
+            BudgetedWait::DefaultPath => {
+                if waits_for_all() {
+                    wait_for(p, frame);
+                } else {
+                    wait(p, frame);
+                    if p.made.get().is_none() && p.lasting() && p.asked.load(Ordering::Relaxed) == frame {
+                        wait_lasting(p, frame);
+                    }
+                }
             }
         }
     }
     p.made.get()?.as_ref()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BudgetedWait {
+    SkipQuadVariant,
+    Wait(Duration),
+    DefaultPath,
+}
+
+fn budgeted_wait(
+    lasting: bool,
+    is_quad_variant: bool,
+    dropped_once: bool,
+    budget: Option<Duration>,
+) -> BudgetedWait {
+    match budget {
+        Some(_) if !lasting && is_quad_variant => BudgetedWait::SkipQuadVariant,
+        Some(d) if !lasting && !dropped_once => BudgetedWait::Wait(d),
+        _ => BudgetedWait::DefaultPath,
+    }
 }
 
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
@@ -1234,7 +1269,7 @@ fn progress() {
                         created_without_blob = super::blobs::MADE.load(Ordering::Relaxed),
                         "pipelines: every queued one is made, the title gets its input"
                     );
-                    if std::env::var_os("LARP_PRELOAD").is_some_and(|v| v != "0") {
+                    if preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref()) {
                         preload_done(made);
                     }
                 }
@@ -1893,6 +1928,22 @@ fn parse_bad_keys(text: &str, fingerprint: &str) -> HashSet<String> {
     keys
 }
 
+/// A first crash of `key`'s pipeline under `fingerprint`: a comment line, so
+/// it leaves nothing out by itself ([`parse_bad_keys`] and older builds skip
+/// `#` lines).
+fn strike_line(key: &str, fingerprint: &str, shaders: &str) -> String {
+    format!("# strike {key} fp={fingerprint} ended the compiler once: {shaders}")
+}
+
+/// Whether `listed` holds a strike for `key` under `fingerprint`.
+fn has_strike(listed: &str, key: &str, fingerprint: &str) -> bool {
+    let tag = format!("fp={fingerprint}");
+    listed.lines().any(|line| {
+        let mut parts = line.trim_start().strip_prefix("# strike ").into_iter().flat_map(str::split_whitespace);
+        parts.next() == Some(key) && parts.next() == Some(tag.as_str())
+    })
+}
+
 fn bad_keys<R>(f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
     let mut keys = BAD_KEYS.lock().unwrap_or_else(|e| e.into_inner());
     let keys = keys.get_or_insert_with(|| {
@@ -1986,6 +2037,15 @@ fn guard_start() {
         return;
     }
     ONCE.call_once(|| {
+        // Only AMD's D3D12 compiler is known to crash so (#208): with no
+        // `amdxc64.dll` in the process (other vendors, Wine/vkd3d) nothing
+        // is caught, and where it is loaded only faults inside it are.
+        let Some((base, end)) = amdxc_range() else {
+            tracing::info!("the driver's compiler guard is not installed: amdxc64.dll is not loaded (not an AMD D3D12 driver)");
+            return;
+        };
+        AMDXC_BASE.store(base, Ordering::Relaxed);
+        AMDXC_END.store(end, Ordering::Release);
         // SAFETY: an unnamed auto-reset event, no security attributes.
         let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
         if event.is_null() {
@@ -2006,8 +2066,35 @@ fn guard_start() {
     });
 }
 
+/// Where `amdxc64.dll` is mapped, `[base, end)`: set once by [`guard_start`]
+/// before the handler is added, read by the handler without a lock.
+static AMDXC_BASE: AtomicU64 = AtomicU64::new(0);
+static AMDXC_END: AtomicU64 = AtomicU64::new(0);
+
+/// The range `amdxc64.dll` is mapped at, if it is loaded.
+fn amdxc_range() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::ProcessStatus::{K32GetModuleInformation, MODULEINFO};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let name: Vec<u16> = "amdxc64.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated name; the module, if found, stays loaded with
+    // the device, and the query only fills `info`.
+    unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        let mut info: MODULEINFO = std::mem::zeroed();
+        if K32GetModuleInformation(GetCurrentProcess(), module, &mut info, std::mem::size_of::<MODULEINFO>() as u32) == 0 {
+            return None;
+        }
+        let base = info.lpBaseOfDll as u64;
+        Some((base, base + u64::from(info.SizeOfImage)))
+    }
+}
+
 /// The handler: a worker inside a compile read or wrote one of the first
-/// pages. See [`guard_start`].
+/// pages, at an instruction of `amdxc64.dll`. See [`guard_start`].
 unsafe extern "system" fn compiler_crashed(
     info: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
 ) -> i32 {
@@ -2025,6 +2112,15 @@ unsafe extern "system" fn compiler_crashed(
         }
         if !COMPILING.try_with(|c| c.get()).unwrap_or(false) {
             return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // Only a fault of AMD's compiler itself: any other code's access
+        // violation is left to its own handlers (or to end the run).
+        #[cfg(target_arch = "x86_64")]
+        {
+            let rip = (*(*info).ContextRecord).Rip;
+            if rip < AMDXC_BASE.load(Ordering::Relaxed) || rip >= AMDXC_END.load(Ordering::Acquire) {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
         }
         let slot = WORKER_SLOT.try_with(|s| s.get()).unwrap_or(usize::MAX);
         if slot >= MAX_SLOTS {
@@ -2078,8 +2174,16 @@ fn watch() {
             }
         }
         if let Some((at, then)) = since {
-            if created() != then || making_now() == 0 {
+            // Disarmed only by the driver creating or loading a pipeline
+            // again: `lost` already took the crashed worker out of the busy
+            // count, so nothing in the making right after a crash says
+            // nothing about the driver's state. While nothing is in the
+            // making the clock restarts, so a later compile that never
+            // returns (the crash left a driver lock held) still ends the run.
+            if created() != then {
                 since = None;
+            } else if making_now() == 0 {
+                since = Some((Instant::now(), then));
             } else if at.elapsed() >= STUCK_AFTER_CRASH {
                 crate::host::fail(format_args!(
                     "pipelines: none created in {} s since the driver's compiler crashed, with {} in the making: \
@@ -2110,16 +2214,27 @@ fn lost(slot: usize) {
         address = format_args!("{:#x}", FAULT_ADDR[slot].load(Ordering::Relaxed)),
         "the driver's compiler crashed making a pipeline: it is left out, the worker is replaced (larp #208; LARP_COMPILER_GUARD=0: not caught)"
     );
+    // Left out for the rest of this run either way.
     let known = bad_keys(|keys| !keys.insert(p.key.clone()));
     if !known
         && let Some(dir) = super::blobs::dir()
     {
         use std::io::Write;
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(WARM_BAD_FILE));
-        if let Ok(mut f) = file {
-            let fingerprint = warm_fingerprint();
-            let reason = format!("ended the compiler in a run: {:?}", p.shaders);
-            let _ = writeln!(f, "{}", format_bad_entry(&p.key, &fingerprint, &reason));
+        let path = dir.join(WARM_BAD_FILE);
+        let fingerprint = warm_fingerprint();
+        // These crashes depend on load and do not hit the same pipelines
+        // every run, and a lasting pipeline left out stays broken in every
+        // later run: the first crash is only a strike (a comment, which no
+        // reader of the file takes as an entry); a second crash of the same
+        // pipeline under the same fingerprint, in a later run, lists it.
+        let listed = std::fs::read_to_string(&path).unwrap_or_default();
+        let line = if has_strike(&listed, &p.key, &fingerprint) {
+            format_bad_entry(&p.key, &fingerprint, &format!("ended the compiler in two runs: {:?}", p.shaders))
+        } else {
+            strike_line(&p.key, &fingerprint, &format!("{:?}", p.shaders))
+        };
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{line}");
         }
     }
     let _ = p.made.set(None);
@@ -2134,10 +2249,23 @@ fn lost(slot: usize) {
     BUSY.fetch_sub(1, Ordering::Relaxed);
     WORKERS.fetch_sub(1, Ordering::Relaxed);
     finished();
-    if !spawn_worker() {
+    // Each crashed worker stays parked with what the driver allocated for
+    // its compile (hundreds of MB), so replacements are bounded: past that
+    // the run ends, saying so, rather than growing past the worker cap.
+    let caught = GUARD_CAUGHT.load(Ordering::Relaxed);
+    if caught > MAX_GUARD_REPLACEMENTS {
+        crate::host::fail(format_args!(
+            "pipelines: the driver's compiler crashed {caught} times in this run; each crash is noted in warm-bad.txt \
+             and a pipeline that crashes it in two runs is left out from then on (larp #208; LARP_COMPILER_GUARD=0: \
+             not caught)"
+        ));
+    } else if !spawn_worker() {
         tracing::warn!("no worker to take the place of the one the compiler crashed under");
     }
 }
+
+/// Workers [`lost`] replaces in one run before the run is ended.
+const MAX_GUARD_REPLACEMENTS: u64 = 4;
 
 /// `LARP_PRELOAD=1` (off unless set): the run only makes the pipelines the
 /// list of earlier runs names, then leaves before any input, once the
@@ -2147,9 +2275,7 @@ fn lost(slot: usize) {
 fn preload_done(made: u64) {
     super::blobs::save_created();
     // The blobs are written by their own thread: until it has none left.
-    let limit = Duration::from_secs(
-        std::env::var("LARP_PRELOAD_FLUSH_S").ok().and_then(|s| s.parse().ok()).unwrap_or(PRELOAD_FLUSH_S),
-    );
+    let limit = Duration::from_secs(flush_limit_s(std::env::var("LARP_PRELOAD_FLUSH_S").ok().as_deref()));
     let began = Instant::now();
     while !flushed(super::blobs::queued_writes(), began.elapsed(), limit) {
         std::thread::sleep(Duration::from_millis(100));
@@ -2160,6 +2286,20 @@ fn preload_done(made: u64) {
 }
 
 const PRELOAD_FLUSH_S: u64 = 120;
+
+/// Whether `LARP_PRELOAD`'s value asks for a preload run, which leaves
+/// before any input: only `1` (or `on`, `true`, `yes`), case and
+/// surrounding whitespace ignored. Anything else, empty and `0 ` (cmd
+/// keeps the space in `set LARP_PRELOAD=0 && ...`) among them, is a
+/// normal run.
+fn preload_asked(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// `LARP_PRELOAD_FLUSH_S`'s value in seconds, [`PRELOAD_FLUSH_S`] when unset or not a number.
+fn flush_limit_s(value: Option<&str>) -> u64 {
+    value.and_then(|s| s.trim().parse().ok()).unwrap_or(PRELOAD_FLUSH_S)
+}
 
 /// Whether a preload run leaves: the blob writer has none queued (and had
 /// a moment to be handed the last), or `limit` has passed. With a fixed
@@ -2199,6 +2339,26 @@ mod tests {
             assert!(pipeline.warmed.load(Ordering::Relaxed));
             assert_eq!(pipeline.queue_state.load(Ordering::Relaxed), NOT_QUEUED);
         }
+    }
+
+    #[test]
+    fn preload_runs_only_when_asked_for() {
+        assert!(!preload_asked(None));
+        // `set LARP_PRELOAD=0 && larp ...` in cmd keeps the space before `&&`.
+        for off in ["0", "0 ", " 0", "", " ", "off", "OFF", "false", "no"] {
+            assert!(!preload_asked(Some(off)), "{off:?}");
+        }
+        for on in ["1", " 1 ", "on", "True", "yes"] {
+            assert!(preload_asked(Some(on)), "{on:?}");
+        }
+    }
+
+    #[test]
+    fn flush_limit_reads_a_padded_number() {
+        assert_eq!(flush_limit_s(None), PRELOAD_FLUSH_S);
+        assert_eq!(flush_limit_s(Some("30")), 30);
+        assert_eq!(flush_limit_s(Some("30 ")), 30);
+        assert_eq!(flush_limit_s(Some("soon")), PRELOAD_FLUSH_S);
     }
 
     #[test]
@@ -2410,5 +2570,46 @@ mod tests {
         assert_eq!(a.len(), 16);
         assert!(is_hex(&a, 16));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn quad_mask_variants_skip_wait_budget_while_normal_pipelines_keep_dropped_once_guard() {
+        let b = Some(Duration::from_millis(8));
+        // Unset budget always keeps the default path.
+        for lasting in [false, true] {
+            for is_quad in [false, true] {
+                for dropped_once in [false, true] {
+                    assert_eq!(budgeted_wait(lasting, is_quad, dropped_once, None), BudgetedWait::DefaultPath);
+                }
+            }
+        }
+        // Lasting pipelines always keep the default wait path.
+        assert_eq!(budgeted_wait(true, false, false, b), BudgetedWait::DefaultPath);
+        assert_eq!(budgeted_wait(true, true, false, b), BudgetedWait::DefaultPath);
+        // Non-lasting quad_mask variants skip spending wait budget (base fallback).
+        assert_eq!(budgeted_wait(false, true, false, b), BudgetedWait::SkipQuadVariant);
+        assert_eq!(budgeted_wait(false, true, true, b), BudgetedWait::SkipQuadVariant);
+        // Normal non-lasting pipelines spend budget once, then fall back to DefaultPath.
+        assert_eq!(
+            budgeted_wait(false, false, false, b),
+            BudgetedWait::Wait(Duration::from_millis(8))
+        );
+        assert_eq!(budgeted_wait(false, false, true, b), BudgetedWait::DefaultPath);
+    }
+
+    #[test]
+    fn a_first_compiler_crash_is_a_strike_that_leaves_nothing_out() {
+        let key = "0123456789abcdef0123456789abcdef";
+        let fp = "8899aabbccddeeff";
+        let strike = strike_line(key, fp, "[\"aa\", \"bb\"]");
+        // A strike alone quarantines nothing, for this reader and older ones.
+        assert!(parse_bad_keys(&strike, fp).is_empty());
+        assert!(has_strike(&strike, key, fp));
+        // Another fingerprint or key: not the same strike.
+        assert!(!has_strike(&strike, key, "0011223344556677"));
+        assert!(!has_strike(&strike, "ffffffffffffffffffffffffffffffff", fp));
+        // The second crash's entry, with the strike before it, lists the key.
+        let both = format!("{strike}\n{}\n", format_bad_entry(key, fp, "ended the compiler in two runs"));
+        assert_eq!(parse_bad_keys(&both, fp), HashSet::from([key.to_owned()]));
     }
 }

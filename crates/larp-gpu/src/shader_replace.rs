@@ -202,7 +202,11 @@ fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     files().get(&(hash.to_owned(), stage))
 }
 
-fn pick_heap_variant(file: &File) -> Option<&File> {
+/// The build of a replacement for the host's view heap. Every 1M-slot build
+/// has the portable heap's null, title-end and heap-view slots built in, so on
+/// the wide heap (`LARP_VIEW_HEAP=uncapped`) only a `heap-2097152` build is
+/// usable: without one the program is the translation's, as on `main`.
+fn pick_heap_variant<'a>(hash: &str, stage: &str, file: &'a File) -> Option<&'a File> {
     if larp_shader::emit::view_heap_limit() == (1 << 21) - 1 {
         return file.wide.as_deref();
     }
@@ -211,7 +215,7 @@ fn pick_heap_variant(file: &File) -> Option<&File> {
 
 /// The usable file for program `hash` of `stage`.
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
-    entry(hash, stage).and_then(pick_heap_variant)
+    entry(hash, stage).and_then(|f| pick_heap_variant(hash, stage, f))
 }
 
 /// Reads the folder, once. Called at the start of `larp run` and
@@ -749,8 +753,8 @@ fn nvidia_shadow_policy(
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let base = entry(hash, stage)?;
-    let o3_variant = pick_heap_variant(base);
-    let od_variant = base.od.as_deref().and_then(|f| pick_heap_variant(f));
+    let o3_variant = pick_heap_variant(hash, stage, base);
+    let od_variant = base.od.as_deref().and_then(|f| pick_heap_variant(hash, stage, f));
     let env = std::env::var("LARP_NVIDIA_SHADOW_REPLACE").ok();
     let file = if stage == "compute" && hash == "191ecaed66eea3b1" {
         let host_info = crate::host::host();
