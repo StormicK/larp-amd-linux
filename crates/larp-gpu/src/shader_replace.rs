@@ -746,7 +746,7 @@ fn nvidia_shadow_policy(
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let base = entry(hash, stage)?;
     let o3_variant = pick_heap_variant(base);
-    let od_variant = base.od.as_deref().and_then(pick_heap_variant);
+    let od_variant = base.od.as_deref().and_then(|f| pick_heap_variant(f));
     let env = std::env::var("LARP_NVIDIA_SHADOW_REPLACE").ok();
     let file = if stage == "compute" && hash == "191ecaed66eea3b1" {
         let host_info = crate::host::host();
