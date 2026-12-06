@@ -179,6 +179,47 @@ remove the `VK_DRIVER_FILES` line second.
 - FSR 4 itself (not 3.1) and its ML frame generation need a Proton that reads `PROTON_FSR4_UPGRADE` and ships an `amdxc64.dll` exporting `UpdateFfxApiProviderEx` (GE-Proton 11, proton-cachyos). On AMD, when `PROTONPATH` is unset, the scripts pick the newest such Proton before Proton Experimental (which runs FSR 3.1 only) and `linux/run.sh` sets `PROTON_FSR4_UPGRADE=1`. The log's `runs=` on the `FSR: the title's upscaler context made` line says which version runs. Keep that Proton recent: GE-Proton 11-3 (July 2026) crashed RADV 26.2 in `vkCreateComputePipelines` right after host ray tracing started; GE-Proton 11-16 runs. `linux/tests/proton-selection.sh` tests this choice on fake Proton trees (no Steam or GPU needed); `larp-check` runs it. Frame generation: `LARP_FRAME_GENERATION=2x` with `LARP_FRAME_GENERATOR=fsr`.
 - `LARP_AMD_GLASS_PREPASS=1` by default: the breakable-glass prepass is left out only for AMD's Windows compiler (`amdxc64`), which RADV is not.
 
+
+### Known-good AMD setup (RX 9000, RADV, GE-Proton 11-15)
+
+This is the configuration this fork was tested on (RX 9070 XT, RDNA 4, Mesa
+26.3.1 RADV, GE-Proton 11-15). `linux.env`:
+
+```bash
+LARP_LINUX_GPU="amd"
+PROTONPATH="$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton11-15-x86_64"
+VK_DRIVER_FILES="$HOME/.local/share/larp/radv-patched/share/vulkan/icd.d/radeon_icd.x86_64.json"
+LARP_UPSCALER="fsr"
+LARP_UPSCALER_SCALE="quality"
+# FSR 4.1.2 flickers on camera movement here; 3.1.6 is clean. Unset to try FSR 4.
+LARP_FSR_VERSION="3"
+```
+
+In the title's `settings.ini` (or the `F10` menu): `frame_generation = 2x`
+and `frame_generator = fsr`. The signed FidelityFX SDK 2.4.0 frame
+generation provider registers as 4.0.1; the layer falls back to its older
+description form, so FSR frame generation runs without a Frame Generation
+error.
+
+Notes for this setup:
+
+- **Do not set `LARP_NO_LIVE_QUADS`**: by default it now applies only to AMD
+  under **Windows**. Under Proton/RADV the old form is used, so glass, lamps
+  and reflections keep their colours. `LARP_NO_LIVE_QUADS=0` remains an
+  equivalent explicit override; setting `all` under Wine gives rainbow
+  colours on dithered/alpha-tested surfaces.
+- `LARP_FSR_PATH` is set by `run.sh` when the FidelityFX loader is in
+  `~/.local/share/larp/fsr`; it does not need to be in `linux.env`.
+- `LARP_WINE_NO_SPARSE=0` is the default on AMD Wine/RADV; it does not need
+  to be in `linux.env`.
+- `LARP_STALL_S` is a debugging switch only (dumps every thread's stack on a
+  stall); leave it out unless diagnosing a freeze.
+- Switching back to the patched Proton (wineserver view tree + ntdll) means
+  commenting the GE `PROTONPATH` line; FSR 4 then falls back to 3.1 (the
+  patched Experimental does not carry FSR 4).
+- The Anti-Lag 2 trial was removed: it needs AMD's driver extension and is
+  not part of this fork.
+
 ---
 
 ## First-Run Shader Pre-Warming & Controls
