@@ -145,6 +145,16 @@ fn pre_exposure_override() -> Option<f32> {
     })
 }
 
+#[cfg(test)]
+fn parse_without_auto_exposure(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+#[cfg(test)]
+fn parse_pre_exposure(value: Option<&str>) -> Option<f32> {
+    value?.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0)
+}
+
 /// Each runtime's answer ([`ffx::Library`]), at the first ask.
 static PREPARED: [OnceLock<Result<String, String>>; 2] = [const { OnceLock::new() }; 2];
 
@@ -315,7 +325,11 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     }
     let mut create = CreateUpscale {
         header: Header { kind: ffx::CREATE_UPSCALE, next: &mut backend.header },
-        flags,
+        flags: if library == ffx::Library::Amd && without_auto_exposure() {
+            title.flags & !AUTO_EXPOSURE
+        } else {
+            title.flags
+        },
         max_render: title.max_render,
         max_upscale: title.max_upscale,
         message: Some(message as Message),
@@ -339,7 +353,14 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     CREATED.fetch_add(1, Relaxed);
     let running = ffx::provider(library, &mut context);
     tracing::info!(
-        flags = format_args!("{:#x}", title.flags),
+        flags = format_args!("{:#x}", create.flags),
+        title_flags = format_args!("{:#x}", title.flags),
+        auto_exposure = create.flags & AUTO_EXPOSURE != 0,
+        pre_exposure = if library == ffx::Library::Amd {
+            pre_exposure_override()
+        } else {
+            None
+        },
         max_render = format_args!("{}x{}", title.max_render[0], title.max_render[1]),
         max_upscale = format_args!("{}x{}", title.max_upscale[0], title.max_upscale[1]),
         headers = version.map_or("none".to_owned(), |v| format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3FF, v & 0xFFF)),
@@ -456,8 +477,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
-            if let Some(pre) = pre_exposure_override() {
-                d.pre_exposure = pre;
+            if runtime.library == ffx::Library::Amd {
+                if let Some(pre_exposure) = pre_exposure_override() {
+                    d.pre_exposure = pre_exposure;
+                }
             }
             let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: the runtime's context, an open host list and live
@@ -529,4 +552,34 @@ pub(crate) fn report(frames: f64) -> String {
         DESTROYED.load(Relaxed),
         REFUSED.load(Relaxed),
     )
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_pre_exposure, parse_without_auto_exposure};
+
+    #[test]
+    fn auto_exposure_override_only_disables_explicitly() {
+        assert!(!parse_without_auto_exposure(None));
+        assert!(!parse_without_auto_exposure(Some("1")));
+        assert!(!parse_without_auto_exposure(Some("on")));
+        assert!(!parse_without_auto_exposure(Some(" true ")));
+        assert!(parse_without_auto_exposure(Some("0")));
+        assert!(parse_without_auto_exposure(Some(" off ")));
+        assert!(parse_without_auto_exposure(Some("FALSE")));
+        assert!(parse_without_auto_exposure(Some("no")));
+    }
+
+    #[test]
+    fn pre_exposure_override_accepts_only_positive_finite_floats() {
+        assert_eq!(parse_pre_exposure(None), None);
+        assert_eq!(parse_pre_exposure(Some("0.25")), Some(0.25));
+        assert_eq!(parse_pre_exposure(Some(" 1.0 ")), Some(1.0));
+        assert_eq!(parse_pre_exposure(Some("0")), None);
+        assert_eq!(parse_pre_exposure(Some("-0.25")), None);
+        assert_eq!(parse_pre_exposure(Some("NaN")), None);
+        assert_eq!(parse_pre_exposure(Some("inf")), None);
+        assert_eq!(parse_pre_exposure(Some("invalid")), None);
+    }
 }
