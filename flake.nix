@@ -24,6 +24,7 @@
           pkgs.winetricks
           pkgs.cabextract
           pkgs.curl
+          pkgs.shellcheck
         ];
 
         shellHook = ''

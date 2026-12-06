@@ -129,17 +129,11 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
   - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by Larp's GPU layer.
 - **Linux / Proton (`vkd3d-proton`):**
-  - Use the **Linux/Proton release zip** and the `linux/` scripts inside it (see `README-LINUX.txt` in the zip) — do not use `configure.cmd`/`series-x.cmd` on Linux (Windows PowerShell wrappers). Scripts are pure LF.
+  - Use the **Linux/Proton release zip** and the `linux/` scripts inside it (on Linux read [linux.md](linux.md)) — do not use `configure.cmd`/`series-x.cmd` on Linux (Windows PowerShell wrappers). Scripts are LF; if an old zip gives `env: 'bash\r'`, re-download the current zip.
   - Black world/models but UI fine on Linux = Wine's stub `d3dcompiler_47.dll`: run `linux/setup.sh` (installs Microsoft's real one) or `winetricks -q d3dcompiler_47`.
-  - **AMD RDNA 2 / RADV warm-cache corruption (`#732`):** set `LARP_PIPELINE_BLOBS=0` in `linux.env` (skips disk blob deserialization while keeping `created-pipelines.bin` and Mesa's cache).
-  - **AMD RADV copy queue (opt-in, `#498`):** set `LARP_RADV_TRANSFER_QUEUE=1` (or `RADV_EXPERIMENTAL=transfer_queue`) on Mesa RADV — reported ~2x frame-time improvement on RX 7900 XTX.
-  - `Unable to read VR Path Registry ... openvrpaths.vrpath` (`#472`) is harmless on non-VR setups — do not install SteamVR; inspect earlier `play.log` lines for the actual error.
-- **AMD Radeon `0x887A0006` / `0x887A0005` (`-2005270523`) at World Entry:**
-  - Use the **`v1.1.8-amd` (or newer `-amd` pre-release)** build, which adds **`LARP_NO_LIVE_QUADS`** (`#353`/`#430` live-quads kill-form fix) and raw null UAV views (`#761`/`#762`). If it still occurs, run once with `LARP_D3D12_DRED=1` and attach `zip-logs`.
-- **240Hz+ DSC Monitor Shows "No Signal" in Borderless Fullscreen:**
-  - **Fixed in v1.1.8 (`#804`)** — update to `v1.1.8+`.
-- **DualSense R2 Trigger Stuck Stiff / Pressed with `LARP_DS_TRIGGERS=1`:**
-  - **Fixed in v1.1.8 (`#875`)** — zero-strength mode `0x26` now emits `effect_off()` (`0x05`) and triggers release cleanly on exit.
+  - **AMD RADV copy queue (experimental, opt-in):** On Mesa RADV + vkd3d-proton, `RADV_EXPERIMENTAL=transfer_queue` (or `LARP_RADV_TRANSFER_QUEUE=1` in `linux.env`) asks Mesa to use a separate transfer queue. One RX 7900 XTX (RDNA 3) report measured about 20.5 ms frames versus 39–43 ms without it on Mesa 26.2.5 / vkd3d-proton 3.2 ([issue #498](https://github.com/gamingwithhomie/larp/issues/498)); this is a single-system result, not a general guarantee. RDNA 2/4 and other Mesa/vkd3d-proton versions are unverified; remove the variable to restore the default.
+  - **AMD RDNA 2 / RADV warm-cache corruption (`#732`):** If a second launch shows geometry corruption or `ring gfx_0.0.0 timeout` (`0x887A0005`) after a clean first run, set `LARP_PIPELINE_BLOBS=0` in `linux.env` (skips disk blob deserialization while keeping `created-pipelines.bin` and Mesa's shader cache).
+  - `Unable to read VR Path Registry ... openvrpaths.vrpath` by itself is not evidence that Larp requires a VR headset or that this warning caused the exit (#472). On a non-VR setup, do not install SteamVR just to silence it; inspect earlier `play.log` lines for the first assertion or fatal error. If a `vkd3d-proton` DXIL/SPIR-V assertion appears before it, investigate that earlier failure instead.
 - **`controls.ini` Seems Ignored / Wrong Keys:**
   - The log (`logs\play.log`) now tells you exactly: search `controls.ini` — either `loaded custom controls.ini path=... entries=N` or `no controls.ini found (default keybinds in use)` listing every path searched. Put `controls.ini` next to `options.ini` (the `Larp\` folder root), or set `LARP_CONTROLS_INI` to its full path. In-game, **F10 → Controls** (v1.1.3+) edits and saves it live.
 - **Pipelines Compile Again on Every Launch (Same Version):**
@@ -163,7 +157,7 @@ If your issue isn't solved above, bundle your logs safely in one click (this **a
    & "C:\path\to\Larp\bin\larp.exe" zip-logs
    ```
 2. Find the generated `larp-logs-<timestamp>.zip` inside **`Larp\logs\`**.
-3. Open a new issue at **[github.com/gamingwithhomie/larp/issues](https://github.com/gamingwithhomie/larp/issues)** and attach:
+3. Open a new issue at **[github.com/StormicK/larp-amd-linux/issues](https://github.com/StormicK/larp-amd-linux/issues)** and attach:
    - The `larp-logs-*.zip` file
    - Your **GPU model + VRAM**, **driver version**, **CPU**, and **RAM**
    - Whether you launched **`series-s.cmd`** or **`series-x.cmd`**

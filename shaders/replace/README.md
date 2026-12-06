@@ -18,9 +18,11 @@ names another. The mechanism, the folder's lookup and what it checks: `crates/la
 Include `view_heap_layout.hlsli` for the null slot, title view limit and shared heap view slot. The build
 writes the 1,000,000-slot DXIL to the replacement directory and the 2,097,152-slot DXIL to its
 `heap-2097152/` subdirectory. The loader selects the variant using the active heap size and shares the
-base file's binding declarations with the wide variant. If any installed replacement lacks a usable
-wide variant, the layer uses the 1,000,000-slot heap for the whole run. When packaging a build, copy
-the entire `target/shader-replace/` tree, including the subdirectory and the binding declarations.
+base file's binding declarations with the wide variant. When any installed replacement lacks a usable
+wide variant, the layer uses the 1,000,000-slot heap for the whole run — unless `LARP_VIEW_HEAP=uncapped`
+forces the wide one (and then the mismatch it was guarded against can come back: black lighting and black
+RT shadows); `LARP_VIEW_HEAP=portable` forces the narrow one even with a complete pack. When packaging a
+build, copy the entire `target/shader-replace/` tree, including the subdirectory and the binding declarations.
 
 Both layouts keep the layer's fixed-size slot shift and stride arrays. Their bounds are independent of
 the descriptor heap layout.

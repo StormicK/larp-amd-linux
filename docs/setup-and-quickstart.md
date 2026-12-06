@@ -128,7 +128,7 @@ Larp does not require an external launcher, but if you want to build and launch 
    {
      "id": "larp",
      "name": "Larp (Enhanced)",
-     "gitUrl": "https://github.com/gamingwithhomie/larp.git",
+     "gitUrl": "https://github.com/StormicK/larp-amd-linux.git",
      "dependencies": [
        { "name": "Git", "wingetId": "Git.Git", "check": "command:git" },
        { "name": "Visual Studio Build Tools (C++)", "wingetId": "Microsoft.VisualStudio.2022.BuildTools", "check": "vsbuildtools" },

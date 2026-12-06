@@ -1,8 +1,15 @@
 # The translated shader cache hashes these sources verbatim.
 # Keep cache keys stable across Git checkout settings.
+* text=auto
 crates/larp-shader/src/**/*.rs text eol=lf
 crates/larp-gpu/src/shader_cache.rs text eol=lf
 # Shell scripts must never ship with CRLF (env: 'bash\r': No such file or directory).
 linux/*.sh text eol=lf
 linux/*.env text eol=lf
+docs/*.md text eol=lf
+# git apply is checked by sha256 in the setup scripts: CRLF would force rebuilds.
+linux/patches/*.patch text eol=lf
+.envrc text eol=lf
+# cmd.exe entry points stay CRLF for Notepad and older shells.
+*.bat text eol=crlf
 docs/linux.md text eol=lf

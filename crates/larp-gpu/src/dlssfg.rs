@@ -1890,6 +1890,18 @@ fn pace_from_made() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
 }
 
+/// Whole-millisecond timeout for the event-driven pacer wait, capped at 250 ms.
+/// Returns `None` for sub-millisecond remainders (< 1 ms) so we never force a
+/// >= 1 ms blocking kernel wait that overshoots the quarter-frame deadline.
+fn pacer_wait_ms(remaining: Duration) -> Option<u32> {
+    let ms = remaining.as_millis();
+    if ms == 0 {
+        None
+    } else {
+        Some(ms.min(250) as u32)
+    }
+}
+
 /// Clamps a measured title frame step before smoothing into `Presenting::interval`.
 fn clamp_step(step: Duration) -> Duration {
     step.clamp(Duration::from_millis(4), Duration::from_millis(160))
@@ -1905,19 +1917,6 @@ fn anchor_wait_cap(interval: Duration, each: u32) -> Duration {
     let slot = interval / (each.max(1) + 1);
     let margin = Duration::from_millis(1).min(slot / 4);
     slot.saturating_sub(margin)
-
-}
-
-/// Whole-millisecond timeout for the event-driven pacer wait, capped at 250 ms.
-/// Returns `None` for sub-millisecond remainders (< 1 ms) so we never force a
-/// >= 1 ms blocking kernel wait that overshoots the quarter-frame deadline.
-fn pacer_wait_ms(remaining: Duration) -> Option<u32> {
-    let ms = remaining.as_millis();
-    if ms == 0 {
-        None
-    } else {
-        Some(ms.min(250) as u32)
-    }
 }
 
 /// The thread that shows the pictures that wait, each at its time.
@@ -1931,10 +1930,11 @@ fn pacer() {
     loop {
         // The first generated picture not yet made: once the card has made
         // it, the pictures that wait move by the time that took, so that
-        // each follows the one before by a whole step. Waits via GPU fence
-        // completion event (falling back to 500 us wait only if unavailable);
-        // at most a quarter of the title's frame time is waited for or added,
-        // so the title's own picture stays ahead of its next present.
+        // each follows the one before by a whole step. Looked at every half
+        // millisecond; waited for and shifted by at most `anchor_wait_cap`
+        // (`interval / (each + 1) - margin`), so the title's own picture
+        // (`Kept`, queued at `interval * each / (each + 1)`) always stays
+        // strictly ahead of its next present across 2x, 3x, and 4x.
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
@@ -2216,6 +2216,21 @@ impl ForStreamline {
 }
 
 #[cfg(test)]
+mod pacer_wait_tests {
+    use super::*;
+
+    #[test]
+    fn sub_ms_remainder_does_not_round_up_to_one_ms() {
+        assert_eq!(pacer_wait_ms(Duration::ZERO), None);
+        assert_eq!(pacer_wait_ms(Duration::from_micros(1)), None);
+        assert_eq!(pacer_wait_ms(Duration::from_micros(999)), None);
+        assert_eq!(pacer_wait_ms(Duration::from_millis(1)), Some(1));
+        assert_eq!(pacer_wait_ms(Duration::from_micros(15_900)), Some(15));
+        assert_eq!(pacer_wait_ms(Duration::from_millis(500)), Some(250));
+    }
+}
+
+#[cfg(test)]
 mod pacing_tests {
     use super::{Duration, anchor_wait_cap, clamp_step};
 
@@ -2253,20 +2268,5 @@ mod pacing_tests {
         assert_eq!(anchor_wait_cap(Duration::from_millis(34), 1), Duration::from_millis(16));
         // At 4x (each=3), cap stays below 1/4 interval so 4x never overflows the next present.
         assert_eq!(anchor_wait_cap(Duration::from_millis(64), 3), Duration::from_millis(15));
-    }
-}
-
-#[cfg(test)]
-mod pacer_wait_tests {
-    use super::*;
-
-    #[test]
-    fn sub_ms_remainder_does_not_round_up_to_one_ms() {
-        assert_eq!(pacer_wait_ms(Duration::ZERO), None);
-        assert_eq!(pacer_wait_ms(Duration::from_micros(1)), None);
-        assert_eq!(pacer_wait_ms(Duration::from_micros(999)), None);
-        assert_eq!(pacer_wait_ms(Duration::from_millis(1)), Some(1));
-        assert_eq!(pacer_wait_ms(Duration::from_micros(15_900)), Some(15));
-        assert_eq!(pacer_wait_ms(Duration::from_millis(500)), Some(250));
     }
 }

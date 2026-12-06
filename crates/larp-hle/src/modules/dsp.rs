@@ -16,8 +16,9 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{Ordering, fence};
+use std::sync::atomic::{AtomicU64, Ordering, fence};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
@@ -148,6 +149,51 @@ fn fft(buf: &mut [Complex; FFT_SIZE], inverse: bool) {
     }
 }
 
+/// `LARP_DSP=0`: convolution streams write silence instead of running the
+/// CPU reverb, as a bisect switch for freezes that coincide with audio work.
+/// The title's status block is still completed, so it sees a working DSP.
+fn switched_off() -> bool {
+    static SAID: OnceLock<()> = OnceLock::new();
+    let off = std::env::var_os("LARP_DSP").is_some_and(|v| v == "0");
+    if off {
+        SAID.get_or_init(|| {
+            tracing::warn!("dsp: LARP_DSP=0, convolution streams write silence (reverb is off)")
+        });
+    }
+    off
+}
+
+/// One convolution block's budget is `BLOCK_SIZE` / 48 kHz, about 21 ms. A
+/// block over half of that is reported (at most once a second): a title that
+/// waits for its audio, or a job worker that runs the DSP, can hold the
+/// frame loop when these overrun.
+fn report_slow(started: Instant, partitions: usize, active: u32) {
+    const BUDGET_HALF: Duration = Duration::from_millis(10);
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let took = started.elapsed();
+    if took < BUDGET_HALF {
+        return;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let last = LAST.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 1000
+        || LAST
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
+    }
+    tracing::warn!(
+        millis = took.as_secs_f64() * 1e3,
+        partitions,
+        active_streams = active,
+        "dsp: convolution block over half its 21 ms budget (LARP_DSP=0: off)"
+    );
+}
+
 struct ConvolutionState {
     ir_partitions: Vec<Complex>,
     num_partitions: usize,
@@ -176,6 +222,13 @@ impl ConvolutionState {
         if num_partitions == 0 {
             return None;
         }
+        tracing::info!(
+            frames,
+            channels,
+            ir_floats,
+            partitions = num_partitions,
+            "dsp: convolution stream (CPU reverb)"
+        );
         let mut ir_partitions = Vec::with_capacity(num_partitions * HALF_BINS);
         for p in 0..num_partitions {
             let part = &ir_slice[p * FFT_SIZE..(p + 1) * FFT_SIZE];
@@ -427,7 +480,16 @@ pub extern "system" fn XDspSubmitCommand(
                     std::slice::from_raw_parts_mut(command.output, BLOCK_SIZE),
                 )
             };
-            conv.process(input, output, command.gains);
+            let started = Instant::now();
+            if switched_off() {
+                output.fill(0.0);
+            } else {
+                conv.process(input, output, command.gains);
+                // SAFETY: the connection outlives its streams (as `XDspDisconnect`).
+                let dsp = unsafe { &*stream.dsp };
+                let active = *dsp.active.lock().unwrap_or_else(|e| e.into_inner());
+                report_slow(started, conv.num_partitions, active);
+            }
         } else {
             let samples = (stream.frames * stream.channels) as usize;
             // SAFETY: the title's output buffer holds one block of the stream.

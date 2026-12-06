@@ -576,6 +576,9 @@ fn shape_at(n: usize) -> Option<&'static Shape> {
 static SHAPE_INDEX: [std::sync::atomic::AtomicU32; SHAPES * 2] =
     [const { std::sync::atomic::AtomicU32::new(0) }; SHAPES * 2];
 
+/// Shapes kept, readable without [`VIEWS`]' lock (`memstats`, every build).
+static SHAPES_KEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A shape's hash: its low bits place it in a thread's [`SHAPE_NUMBERS`],
 /// its high bits in [`SHAPE_INDEX`].
 fn shape_hash(shape: &Shape) -> u64 {
@@ -829,6 +832,7 @@ impl Views {
         let page = SHAPE_PAGES[at / SHAPE_PAGE].get_or_init(|| (0..SHAPE_PAGE).map(|_| std::sync::OnceLock::new()).collect());
         let _ = page[at % SHAPE_PAGE].set(shape);
         self.shapes += 1;
+        SHAPES_KEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         SHAPE_INDEX[place].store(at as u32 + 1, std::sync::atomic::Ordering::Release);
         Some(at as u32)
     }
@@ -933,6 +937,18 @@ fn words_for(view: View) -> [u32; 2] {
 /// For the memory line: the distinct views kept ([`Views`]), those of them
 /// free for reuse, and the bytes the table and its index hold for them (an
 /// estimate: an entry of the table, and one of the index with its share of
+/// The placed views' shape table: how many shapes it keeps, and how many
+/// entries the view table has (every build; `memstats` logs it). The shape
+/// count is lock-free; the entries are 0 when the table is busy, so the
+/// once-a-minute report never waits on the recording threads.
+pub(crate) fn shape_table() -> (u64, u64) {
+    let shapes = SHAPES_KEPT.load(std::sync::atomic::Ordering::Relaxed);
+    let entries = VIEWS
+        .try_lock()
+        .map_or(0, |views| views.list.len() as u64);
+    (shapes, entries)
+}
+
 /// a tree node; the shapes, and the pages of their index); then the entries that are constant
 /// buffer views and views of placed memory (those that did not fit a
 /// record), the shapes of

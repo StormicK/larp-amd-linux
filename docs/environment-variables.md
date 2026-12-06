@@ -87,15 +87,18 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_PIPELINE_WAIT_MS` | `<ms>` (e.g. `8`) | `0` (off) | Opt-in per-frame wait budget (ms) for non-lasting graphics pipelines to eliminate shader-compilation hitches while driving. |
 | `LARP_LANGUAGE` | `auto`, `en`, `de`, `fr`, `es`, `pl`, `pt-BR`, `tr`, `zh-CN`, `zh-TW` | `auto` (OS UI) | UI/overlay/CLI language (also switchable live in the `F10` menu or via `--lang`). |
 | `LARP_DSTORAGE_WORKERS` | `<1..64>` | `logical.min(4)` on UMA; logical cores elsewhere | Worker thread count for DirectStorage decompression. |
-| `LARP_DSTORAGE_STAGING_MB` | `<16..512>` | `32` | DirectStorage staging buffer size in MiB for fast NVMe drives. |
+| `LARP_DSTORAGE_STAGING_MB` | `<16..512>` | `32` (`128` from `linux/run.sh`) | DirectStorage staging buffer size in MiB for fast NVMe drives. |
 | `LARP_STACKS_AT_KILL` | `0`, `1` | `0` | `1` prints every thread's stack when the title's 30 s watchdog kills the run (write to address 0, `+0x23cf683`), to name what the frame loop was stuck in. |
 | `LARP_TITLE_WATCHDOG` | `0` | unset (left alone) | `0` tells the title's 30 s watchdog to quit (1.0.2.1 only), so a long stall is not ended as a crash at `+0x23cf683`. A real hang then stays a hang. |
+| `LARP_MEM_STATS` | `1`, unset | unset (off) | `1` logs one `memstats` line a minute: the placed views' shape table (`shapes`, cap 4,194,304), the view table's entries, the process's private/working memory, the PC's free and committable memory, and the card's use and budget. For long sessions that freeze after a while: the evidence shows whether the shape table or host/card memory grows before the stall. Every build; the cost is one memory query and one lock a minute. |
+| `LARP_DSP` | `0`, unset | unset (CPU reverb on) | `0` makes convolution (reverb) streams write silence instead of running the CPU convolution. A bisect switch for freezes that coincide with audio work; the title's DSP status block is still completed, so it sees a working DSP. |
 | `LARP_MEMORY_ORPHANS` | `0`, `1` | `0` | Experimental (#468): releases the host copies of buffers the game has freed that only the address table of memory-reading shaders still holds, once idle for 8 frames, instead of keeping them until all 1,023 numbers are in use. Not yet checked in play; the `memory:` lines in the log (once a minute) show what it lets go. |
 | `LARP_NO_ADVISOR` | `0`, `1` | `0` | Silences startup NVIDIA shader heap and XMP/EXPO RAM speed warnings. |
 | `LARP_D3D12_DEBUG` | `0`, `1` | `0` | Enables the Windows D3D12 debug layer (requires Graphics Tools optional feature). |
 | `LARP_D3D12_DRED` | set / unset | unset | Device-removed data: on a device removal the log names the command each list stopped at and the faulting GPU address. Small CPU cost. |
 | `LARP_BYTE_VIEWS` | `0` | unset (on where supported) | `0` makes every buffer view by element instead of `ID3D12Device15::TryCreateShaderResourceView` byte-offset views. For bisecting `0x887A0005`. |
 | `LARP_SHADER_REPLACE` | `<folder>`, `0` | `bin\shader-replace` | Folder of replacement shaders; `0` runs every shader as translated (no folder needed). For bisecting `0x887A0005`. |
+| `LARP_VIEW_HEAP` | `portable`, `uncapped`, unset | unset (`auto`) | Which host descriptor-view heap the replacement shaders are compiled for: `portable` = 1,000,000 slots, `uncapped` = 2,097,152 (taken only if the device can create that heap). `auto` takes the wide heap only when every installed replacement has a `heap-2097152` twin, otherwise the narrow one. Wrong value ⇒ black lighting and black RT shadows, because each replacement's slot indices are compiled for one heap size. Read once at startup; part of the shader cache key. |
 | `LARP_OWNERLESS_VIEWS` | `<n>`, `0` | `1048576` | How many view-table entries with no resource to free them are kept. A placed view that no longer fits a shape record becomes one, and nothing else frees it: about 15,000 a second once the shapes are full, 16.7 GB after 70 minutes, and the frame time doubles. `0` keeps them all, as before. The oldest past the cap are dropped. A slot still naming a dropped entry reads as no view until the title writes that slot again. |
 | `LARP_FAST_HEAP_TABLES` | `0`/`off` to disable (takes effect on restart) | on | Fast-path `(list.id(), heaps)` cache check in `draw::State::heap_buffers` and `view_shifts`. |
 | `LARP_OPT_COPY_BATCH` | `0`/`off` to disable (takes effect on restart) | on | Unifies disjoint `pieces_send` + `small_send` + `heapfeed` copies into one `copy_send`, sorts/coalesces contiguous copies, and orders overlapping runs on one `ID3D12GraphicsCommandList7` with a `COPY_DEST` global enhanced barrier. |
@@ -107,3 +110,29 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_NO_LIVE_QUADS` | `0`, `all`, `<hash1>,<hash2>` | `all` on AMD cards, `0` elsewhere | Shader translation: a pixel shader whose discarded pixels would stay with their 2x2 quad until the end (about 3,400 of this title's pixel shaders) is translated with them leaving at the discard instead. On AMD cards under Windows the first form removed the device seconds after entering the world (`0x887A0006`, exit `-2005270523`; #353, #430): found and fixed by Dyll-Dot on an RX 6800 XT, confirmed on RX 6950 XT, RX 6600 and RX 9070 XT. Texture detail right at the edge of alpha-tested surfaces can differ slightly. `0` turns it off, `all` turns it on for any card, a list of 16-digit shader hashes limits it to those. Part of the shader cache key: changing it translates the shaders again and recompiles the pipelines of the pixel shaders it changes. |
 | `LARP_EVEN_PACING` | `0`, `1` | `0` | Frame pacing: a frame begins at least one frame interval after the last one began, and is never begun early to catch up after a late one (otherwise a 45 ms frame at a 33 ms cap is followed by one 14 ms later, which frame generation shows as judder). From Zelbrad/VIda-LARP; not yet measured here. |
 | `LARP_AUDIO_LOCK` | `1` to enable, `0`/`off` to disable | off | Locks APU heap pages (XMA input and rings) in the process's working set, up to 1 GiB, so a long session that has paged most of larp's committed memory out does not make a burst of new voices wait on those pages and miss the mixer's deadline. |
+
+
+---
+
+## 3. Linux / Proton (`linux/` scripts)
+
+These are read by the scripts under `linux/`, not by `larp.exe`; put them in
+`~/.config/larp/linux.env` (or export them, which wins over the file). Setup,
+usage, and uninstall: [linux.md](linux.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `LARP_HOME` | unset | One base folder for both directories below (`$LARP_HOME` and `$LARP_HOME/cache`) instead of the XDG split. |
+| `LARP_LINUX_DATA` | `$XDG_DATA_HOME/larp` | Proton prefix (`pfx/`), `data/`, `dlss/`, `play.log`, and the built `radv-patched/` + `proton-patched/` folders. Must be outside the repository. |
+| `LARP_LINUX_CACHE` | `$XDG_CACHE_HOME/larp` | Pipeline/shader caches and the `proton-build`/`radv-build` trees. Must be outside the repository. |
+| `LARP_LINUX_CONFIG` | `$XDG_CONFIG_HOME/larp/linux.env` | Config file to read instead of the default one. |
+| `LARP_GAME_EXE` | unset | The title executable (or its folder), so `./linux/run.sh` needs no argument. |
+| `LARP_LINUX_GPU` | `auto` | `auto`, `nvidia`, or `amd` (also `run.sh --gpu`). |
+| `WINEPREFIX` | `$LARP_LINUX_DATA/pfx` | Prefix `setup.sh` initializes. |
+| `PROTONPATH` | Steam's Proton Experimental | Proton to run under (set it to `proton-patched` for the patched copy). |
+| `VK_DRIVER_FILES` | unset | The only thing that points the game at the patched RADV driver; `setup-radv.sh` prints the line. |
+| `RADV_LAZY_L2_WRITEBACK` | `1` in a `setup-radv.sh` build | `0` restores stock RADV behaviour without a rebuild; `--stock-default` builds it off. |
+| `GAMEID` | `umu-default` | umu's per-game identity (prefix and save mapping). |
+| `LARP_DLSS_SOURCE_DIR` | unset | Folder with your `nvngx_dlss.dll` to link (`setup.sh --dlss-dir`). |
+| `LARP_NO_NIX_AUTO` | `0` | `1` stops `build.sh`/`setup.sh`/`run.sh` from re-executing inside `nix develop`. |
+| `PROTON_PATCHED`, `RADV_DIR`, `SETUP_WORK`, `MESA_SOURCE`, `WINE_SOURCE`, `JOBS`, `ANY_CARD` | see [config.example.env](../linux/config.example.env) | Folders and sources for `setup-proton.sh` / `setup-radv.sh`. |

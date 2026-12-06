@@ -1,4 +1,4 @@
-# larp (Community Enhanced Fork)
+# larp on AMD/Linux (fork of the Community Enhanced Fork)
 
 [![CI](https://github.com/gamingwithhomie/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/gamingwithhomie/larp/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/gamingwithhomie/larp?label=latest%20stable)](https://github.com/gamingwithhomie/larp/releases/latest)
@@ -12,11 +12,31 @@ files the user supplies.
 copy of the game. It is not affiliated with or endorsed by the game's
 developer or publisher.
 
-> **Questions, Saves & Setup Help:** Use **[GitHub Discussions (Q&A)](https://github.com/gamingwithhomie/larp/discussions)** or join **[Fluxer](https://fluxer.gg/AIsq2bg7)** (keep **GitHub Issues** for bug reports with `zip-logs`).
->
-> **Want to Help Review or Contribute?** Read **[CONTRIBUTING.md](CONTRIBUTING.md)** and check the **[Maintainer & Triage Call (#909)](https://github.com/gamingwithhomie/larp/discussions/909)**.
->
-> **Codeberg Mirror (backup if GitHub is unavailable):** **[https://codeberg.org/gamingwithhomie/larp](https://codeberg.org/gamingwithhomie/larp)** — mirror of code, branches, tags, and release ZIPs.
+This is [StormicK](https://github.com/StormicK)'s source tree: the upstream
+**[gamingwithhomie/larp](https://github.com/gamingwithhomie/larp)** with the
+AMD/Linux path — cross-compiling on Linux, the patched RADV driver and patched
+Proton, `linux/` scripts and `docs/linux.md` — carried on top. Windows binaries
+and release ZIPs are published by upstream; this tree is where the Linux/AMD
+work lives and is built from source ([docs/linux.md](docs/linux.md)).
+
+## Source, Upstream & License
+
+- **This fork (source of the binaries built from this tree):** https://github.com/StormicK/larp-amd-linux
+- **Upstream project this tree is based on:** https://github.com/gamingwithhomie/larp
+  (`GPL-3.0-or-later`) — releases for Windows, issue tracker, and the
+  `stock-original` branch with the untouched original `larp` source.
+- **Original project:** [VIctory](https://github.com/Marvisak/VIctory); the stock
+  `larp` source archive is commit `1c2a608` on the upstream `stock-original`
+  branch / `v1c2a608-stock-original` tag.
+- **License:** `GPL-3.0-or-later`; full text in [LICENSE](LICENSE).
+
+This is a modified version of the upstream work, distributed under the same
+license as GPL-3.0 §5(a) requires. The changes are the Linux/AMD additions in
+`linux/`, `docs/linux.md`, the AMD/Linux code paths, and the vendored patches in
+[`linux/patches/`](linux/patches/README.md) (whose upstream URLs, licenses, and
+modifications are listed there). Every corresponding source for a binary built
+from this tree is this repository.
+
 
 ---
 
@@ -29,24 +49,32 @@ developer or publisher.
 | **[Troubleshooting, Exit Codes & Crash Offsets](docs/troubleshooting-and-crashes.md)** | Instant fixes for `-2005270523`, `-1073741819` (AMD), `-1073740791` (`WaterTarget`), `-2147483645` (`+0x3e42541`, `+0x247af2d`, etc.) |
 | **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Raw Input mouse capture, default PC GTA keys, custom [`controls.example.ini`](docs/controls.example.ini), native DualSense USB/BT, `mods\` loader |
 | **[Community FAQ (Q&A)](docs/faq.md)** | Why RAM/FPS is better (UMA), Ray Tracing & resolution defaults, 5–10 min 8 GB crash fix, Profile Inspector `victory.exe` mistake, building from source |
-| **[CLI & Environment Variables Reference](docs/environment-variables.md)** | Every `larp.exe` command and `LARP_*` environment switch |
+| **[CLI & Environment Variables Reference](docs/environment-variables.md)** | `larp.exe` commands and the documented `LARP_*` switches, plus the Linux/Proton variables read by `linux/` |
+| **[Running on Linux (Proton / Wine)](docs/linux.md)** | Distro and Nix dependencies, `build.sh` / `setup.sh` / `run.sh`, `linux.env`, GPU/driver notes, the optional patched RADV driver and patched Proton, uninstall |
 
 ---
 
 ## Original Stock Source vs. Enhanced Fork
 
-Both the **untouched original `larp` release (`1c2a608`)** and our **Community Enhanced Fork** are preserved in this repository:
+Both the **untouched original `larp` release (`1c2a608`)** and the **Community Enhanced Fork** are preserved upstream:
 
 | Version | Branch / Release | Direct Source ZIP |
 |---|---|---|
-| **Enhanced Fork (Recommended)** | [`main`](https://github.com/gamingwithhomie/larp/tree/main) / [**Latest Release**](https://github.com/gamingwithhomie/larp/releases/latest) | [Download Enhanced Source (.zip)](https://github.com/gamingwithhomie/larp/archive/refs/heads/main.zip) |
-| **Original Stock `larp` (`1c2a608`)** | [`stock-original`](https://github.com/gamingwithhomie/larp/tree/stock-original) branch / `v1c2a608-stock-original` git tag (archive — not on the Releases page) | [Download Stock Source (.zip)](https://github.com/gamingwithhomie/larp/archive/refs/tags/v1c2a608-stock-original.zip) |
+| **This fork (AMD/Linux work, `main`)** | [`main`](https://github.com/StormicK/larp-amd-linux) | [Download Source (.zip)](https://github.com/StormicK/larp-amd-linux/archive/refs/heads/main.zip) |
+| **Enhanced Fork (upstream, Windows releases)** | [`main`](https://github.com/gamingwithhomie/larp/tree/main) / [**Releases**](https://github.com/gamingwithhomie/larp/releases/latest) | [Download Enhanced Source (.zip)](https://github.com/gamingwithhomie/larp/archive/refs/heads/main.zip) |
+| **Original Stock `larp` (`1c2a608`)** | [`stock-original`](https://github.com/gamingwithhomie/larp/tree/stock-original) branch / `v1c2a608-stock-original` git tag (upstream archive — not on the Releases page) | [Download Stock Source (.zip)](https://github.com/gamingwithhomie/larp/archive/refs/tags/v1c2a608-stock-original.zip) |
 
 ---
 
 ## 5-Step Quick Start
 
-> **Easiest:** Download the **FULL** zip from [**Releases**](https://github.com/gamingwithhomie/larp/releases/latest) (e.g. `larp-v1.1.8-windows-nvidia-FULL.zip`, or `-linux-proton-FULL.zip`; AMD users use the latest `-amd` pre-release) — it is the complete ready-to-run `Larp\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\larp.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, `bin\shader-replace\`). No separate base/CNF package needed. Extract it, run `configure.cmd` once (point it at your own game folder), then `series-x.cmd` / `series-s.cmd`. The smaller **UPDATE** zip is only for people who already have a working `Larp\` folder (it replaces `bin\larp.exe` and launchers).
+> **Which path?** This repository is a source tree. On **Linux / AMD** start at
+> [docs/linux.md](docs/linux.md) (`build.sh` → `setup.sh` → `run.sh`, optionally
+> the patched RADV driver and Proton). On **Windows**, build with
+> [Building from Source](#building-from-source) or use an upstream release ZIP.
+> The steps below describe those upstream Windows packages.
+>
+> **Easiest (v1.1.0+):** Download the **FULL** zip from [**upstream Releases**](https://github.com/gamingwithhomie/larp/releases/latest) (`larp-v1.1.0-windows-nvidia-FULL.zip`) — it is the complete ready-to-run `Larp\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\larp.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, `bin\shader-replace\`). No separate base/CNF package needed. Extract it, run `configure.cmd` once (point it at your own game folder), then `series-x.cmd` / `series-s.cmd`. The smaller **UPDATE** zip is only for people who already have a working `Larp\` folder (it replaces `bin\larp.exe`).
 
 1. **Extract the FULL release zip** (or, if updating, extract the UPDATE zip over your existing `Larp\` folder).
 2. **Run `configure.cmd`** and select your unpacked game folder (containing `game_scarlett_master.exe` and `.rpf` files).
@@ -86,7 +114,7 @@ If you hit an issue not covered above, generate a sanitized log archive (your **
 & "C:\path\to\Larp\bin\larp.exe" zip-logs
 ```
 
-Attach the generated `Larp\logs\larp-logs-*.zip` along with your GPU, driver version, CPU, RAM, and launcher (`series-s` / `series-x`) in **[GitHub Issues](https://github.com/gamingwithhomie/larp/issues)** or our **[Fluxer Community Channel](https://fluxer.gg/AIsq2bg7)**.
+Attach the generated `Larp\logs\larp-logs-*.zip` along with your GPU, driver version, CPU, RAM, and launcher (`series-s` / `series-x`) in **[GitHub Issues](https://github.com/StormicK/larp-amd-linux/issues)**. Upstream's community channel (Fluxer) is linked from [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 
 ---
 
@@ -117,7 +145,7 @@ Attach the generated `Larp\logs\larp-logs-*.zip` along with your GPU, driver ver
 
 ## Building from Source
 
-Requirements: Windows 10/11 x64, Rust (`stable`), Visual Studio 2022 C++ Build Tools, and Windows 10/11 SDK (`dxc.exe`).
+Windows: requirements are Windows 10/11 x64, Rust (`1.98+` or latest `stable`), Visual Studio 2022 C++ Build Tools, and Windows 10/11 SDK (`dxc.exe`).
 
 ```powershell
 $env:RUSTUP_TOOLCHAIN = 'stable'
@@ -126,7 +154,38 @@ cargo build --release -p larp
 # Then copy target\release\larp.exe into your Larp\bin\ folder!
 ```
 
-See **[CONTRIBUTING.md](CONTRIBUTING.md)** for PR rules, CI checks, and how to join our triage/reviewer team.
+Linux/Proton: cross-compile with `./linux/build.sh` instead — [docs/linux.md](docs/linux.md).
+
+---
+
+## Running on Linux (Proton / Wine)
+
+`larp` cross-compiles on Linux via `cargo-xwin` and runs under Proton (`umu-run`
++ `vkd3d-proton`). Users supply their own game files, Proton install, and
+optional GPU upscaler DLLs. See [docs/linux.md](docs/linux.md) for setup,
+`devenv` / `direnv` / Nix flake usage, and troubleshooting:
+
+```bash
+direnv allow      # optional: auto-loads devenv (or flake) on cd
+devenv shell -- larp-build --install-toolchain
+```
+
+Or run the standalone scripts directly:
+
+```bash
+./linux/build.sh --install-toolchain
+./linux/setup.sh
+./linux/run.sh /path/to/game/game_scarlett_master.exe
+```
+
+On AMD there are two optional, opt-in stacks that this fork adds: a patched
+Mesa/RADV driver (`./linux/setup-radv.sh`) and a patched Proton copy
+(`./linux/setup-proton.sh`). Both build into your own data directory, change
+nothing system-wide, and are removed by deleting one folder. What they build,
+the patches' provenance, switches, and how to undo them:
+[docs/linux.md](docs/linux.md#optional-the-patched-radv-driver-and-patched-proton)
+and [`linux/patches/README.md`](linux/patches/README.md). `./linux/run.sh
+--print-env` shows which Proton and Vulkan driver a launch would use.
 
 ---
 
@@ -137,6 +196,10 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** for PR rules, CI checks, and how to j
 - **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and contributors (`GPL-3.0-or-later`).
 - **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, phone audio, direct mouse camera, and Z-ROX controller hold.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
+- **[gamingwithhomie/larp](https://github.com/gamingwithhomie/larp)** (`GPL-3.0-or-later`), the enhanced fork this tree is based on, and its Fluxer community channel.
+- **[Valhalla / SlaktarnVI](https://github.com/Slaktarn700/SlaktarnVI)** (`GPL-3.0-or-later`) for the two Wine patches in [`linux/patches/`](linux/patches/README.md).
+- **[VIctory-xmem](https://github.com/lobomfz/VIctory-xmem)** (`GPL-3.0-or-later`) for the RADV L2-writeback hunks in [`linux/patches/`](linux/patches/README.md).
+- **D3D12MA** and **NVIDIA Image Scaling** sources in `crates/larp-gpu/` are MIT; their license texts sit beside them.
 
 ### Community Contributors & Maintainers
 Huge thanks to everyone whose PRs, debugging, DRED/RGD captures, and hardware testing made this fork possible:
@@ -147,4 +210,8 @@ Huge thanks to everyone whose PRs, debugging, DRED/RGD captures, and hardware te
 - **Fluxer Community Moderators:** **Xinsys** (`Xinsys#6772`) and **NotPecunia** (`9soqko#7988`).
 
 Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
+
+Upstream source: https://github.com/gamingwithhomie/larp — this repository is a
+fork of it, and the modifications are described under
+[Source, Upstream & License](#source-upstream--license) above.
 

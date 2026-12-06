@@ -31,6 +31,9 @@ Options:
   --no-tail                Do not stream play.log to stdout while running
   --print-env              Print resolved environment and command, then exit
   -h, --help               Show this help message
+
+Anything after `--` is passed to larp.exe (for example `-- --console
+series-s --stream-budget 2500`).
 EOF
 }
 
@@ -48,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     --profile)
       if [[ $# -lt 2 ]]; then
         printf 'error: --profile requires an argument.\n' >&2
-        exit 1
+        exit 2
       fi
       PROFILE="$2"
       shift 2
@@ -56,9 +59,15 @@ while [[ $# -gt 0 ]]; do
     --gpu)
       if [[ $# -lt 2 ]]; then
         printf 'error: --gpu requires auto, nvidia, or amd.\n' >&2
-        exit 1
+        exit 2
       fi
-      export LARP_LINUX_GPU="$2"
+      case "$2" in
+        auto|nvidia|amd) export LARP_LINUX_GPU="$2" ;;
+        *)
+          printf 'error: invalid GPU vendor "%s" (expected auto, nvidia, or amd).\n' "$2" >&2
+          exit 2
+          ;;
+      esac
       shift 2
       ;;
     --no-tail)
@@ -79,8 +88,8 @@ while [[ $# -gt 0 ]]; do
       break
       ;;
     -*)
-      PASS_ARGS+=("$1")
-      shift
+      printf 'error: unknown option: %s (arguments for larp.exe go after --).\n' "$1" >&2
+      exit 2
       ;;
     *)
       if [[ -z "$GAME_ARG" ]]; then
@@ -97,7 +106,7 @@ case "$PROFILE" in
   release|diag|tracy) ;;
   *)
     printf 'error: invalid profile "%s" (expected release, diag, or tracy).\n' "$PROFILE" >&2
-    exit 1
+    exit 2
     ;;
 esac
 
@@ -140,8 +149,9 @@ GAME_EXE="$(larp_abspath "$GAME_EXE")"
 GAME_DIR="$(dirname "$GAME_EXE")"
 
 LARP_EXE="$REPO_ROOT/target/x86_64-pc-windows-msvc/$PROFILE/larp.exe"
-if [[ ! -f "$LARP_EXE" && -f "$REPO_ROOT/bin/larp.exe" ]]; then
-  # Release package layout: prebuilt binary beside the linux/ folder.
+if [[ "$PROFILE" == "release" && ! -f "$LARP_EXE" && -f "$REPO_ROOT/bin/larp.exe" ]]; then
+  # Release package layout: prebuilt binary beside the linux/ folder. Only for
+  # the release profile: --profile diag or tracy asked for another binary.
   LARP_EXE="$REPO_ROOT/bin/larp.exe"
 fi
 if [[ ! -f "$LARP_EXE" ]]; then
@@ -152,7 +162,11 @@ fi
 
 PROTON_DIR="$(larp_find_proton || true)"
 if [[ -z "$PROTON_DIR" ]]; then
-  printf 'error: no Steam Proton installation found. Set PROTONPATH=/path/to/proton.\n' >&2
+  if [[ -n "${PROTONPATH:-}" ]]; then
+    printf 'error: PROTONPATH=%s does not contain a proton executable.\n' "$PROTONPATH" >&2
+  else
+    printf 'error: no Steam Proton installation found. Set PROTONPATH=/path/to/proton.\n' >&2
+  fi
   exit 1
 fi
 
@@ -250,6 +264,13 @@ case "$GPU_VENDOR" in
     ;;
 esac
 
+vk_driver_dir=""
+if [[ -n "${VK_DRIVER_FILES:-}" ]]; then
+  vk_driver_dir="$(dirname "${VK_DRIVER_FILES%%:*}")"
+elif [[ -n "${VK_ICD_FILENAMES:-}" ]]; then
+  vk_driver_dir="$(dirname "${VK_ICD_FILENAMES%%:*}")"
+fi
+
 PV_RW="$(larp_collect_pv_paths \
   "$REPO_ROOT" \
   "$GAME_DIR" \
@@ -257,6 +278,7 @@ PV_RW="$(larp_collect_pv_paths \
   "$LARP_LINUX_CACHE" \
   "$WINEPREFIX" \
   "$LARP_LINUX_DLSS_DIR" \
+  "$vk_driver_dir" \
   "${dlss_symlinks[@]}")"
 if [[ -n "$PV_RW" ]]; then
   export PRESSURE_VESSEL_FILESYSTEMS_RW="$PV_RW"
@@ -284,6 +306,12 @@ LARP_CACHE_DIR:               $LARP_CACHE_DIR
 LARP_DATA_DIR:                $LARP_DATA_DIR
 LARP_SHADER_REPLACE:          ${LARP_SHADER_REPLACE:-}
 LARP_DLSS_PATH:               ${LARP_DLSS_PATH:-}
+VK_DRIVER_FILES:              ${VK_DRIVER_FILES:-}
+VK_ICD_FILENAMES:             ${VK_ICD_FILENAMES:-}
+RADV_LAZY_L2_WRITEBACK:       ${RADV_LAZY_L2_WRITEBACK:-}
+LARP_FRAME_RATE:              $LARP_FRAME_RATE
+LARP_DSTORAGE_STAGING_MB:     $LARP_DSTORAGE_STAGING_MB
+LARP_DSTORAGE_CACHE_GB:       $LARP_DSTORAGE_CACHE_GB
 LARP_UPSCALER:                ${LARP_UPSCALER:-}
 LARP_UPSCALER_SCALE:          ${LARP_UPSCALER_SCALE:-}
 LARP_FRAME_GENERATION:        ${LARP_FRAME_GENERATION:-}

@@ -61,11 +61,16 @@ while [[ $# -gt 0 ]]; do
       break
       ;;
     *)
-      CARGO_ARGS+=("$1")
-      shift
+      printf 'error: unknown option: %s (see --help; use -- to pass cargo options).\n' "$1" >&2
+      exit 2
       ;;
   esac
 done
+
+if [[ " ${FEATURES[*]-} " == *" diagnostics "* && " ${FEATURES[*]-} " == *" tracy "* ]]; then
+  printf 'error: --diag and --tracy build different profiles; choose one.\n' >&2
+  exit 2
+fi
 
 missing_tools=()
 for cmd in cargo-xwin clang-cl lld-link dxc; do

@@ -272,8 +272,9 @@ const PORTABLE_VIEWS: u32 = 1_000_000;
 /// [`PORTABLE_VIEWS`] (AMD): the title's heap (a little over 1,000,000
 /// views in the retail game) plus the lists' slots ([`SINGLES`],
 /// [`STAGED`]) fits, and the last slot is the null slot every view index at
-/// or past it reads.
-const UNCAPPED_VIEWS: u32 = 1 << 21;
+/// or past it reads. `shader_replace` compares against this to know which
+/// heap a replacement's `heap-2097152` twin is built for.
+pub(crate) const UNCAPPED_VIEWS: u32 = 1 << 21;
 
 /// Picks, once, the null slot at the end of every host view heap and tells
 /// the translator now (`set_view_heap_limit`) instead of when the title's
@@ -288,6 +289,12 @@ const UNCAPPED_VIEWS: u32 = 1 << 21;
 /// the world: a compute program read view slot 16,777,088 (0xffff80) of a
 /// heap of 1,507,328, past its end. Unclamped, that index is undefined on
 /// any host.
+///
+/// [`LARP_VIEW_HEAP`] decides which size: `portable` keeps
+/// [`PORTABLE_VIEWS`], `uncapped` takes [`UNCAPPED_VIEWS`] even with
+/// replacement variants outstanding, unset or any other value takes the wide
+/// heap only when the pack is complete for it (no installed replacement is
+/// missing its `heap-2097152` twin). `fits()` still has the last word.
 pub(crate) fn probe_view_limit() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -305,16 +312,51 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        // Port of iceboerg00/larp-amd (45cc4f60): replacement shaders (`shader-replace`)
-        // have `PORTABLE_VIEWS` (1,000,000) slot indices built in (null slot 999,999, title
-        // end 606,782, heap view 606,783). Giving AMD `UNCAPPED_VIEWS` (2,097,152) shifted
-        // those slots so lighting & RT shadows read garbage and rendered pitch black!
-        // `LARP_VIEW_HEAP=uncapped` opts back into the larger heap if needed.
-        let uncapped = std::env::var("LARP_VIEW_HEAP")
-            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("uncapped"));
-        let views = if uncapped && fits(UNCAPPED_VIEWS) {
+        // Port of iceboerg00/larp-amd (45cc4f60): replacement shaders
+        // (`shader-replace`) have `PORTABLE_VIEWS` (1,000,000) slot indices built
+        // in (null slot 999,999, title end 606,782, heap view 606,783). Giving AMD
+        // `UNCAPPED_VIEWS` (2,097,152) shifted those slots, so lighting and RT
+        // shadows read garbage and rendered pitch black. The pack answers for that
+        // now: a file is missing from the wide heap unless it was compiled for it
+        // too (`wide`): the build script (`apps/larp/build.rs`) compiles every
+        // replacement twice, once for each heap, and a file counts as outstanding
+        // unless its `heap-2097152` twin was read. `LARP_VIEW_HEAP` decides
+        // regardless of the pack: `uncapped` takes the wide heap with variants
+        // outstanding, `portable` keeps the narrow one when the pack is fully wide,
+        // which is the way an AMD card saw this working.
+        let missing_wide_variants = crate::shader_replace::missing_wide_variants();
+        let forced = std::env::var("LARP_VIEW_HEAP")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase());
+        let wide = match forced.as_deref() {
+            Some("uncapped") => {
+                if missing_wide_variants > 0 {
+                    tracing::warn!(
+                        missing_wide_variants,
+                        "LARP_VIEW_HEAP=uncapped with replacements missing their wide variant"
+                    );
+                }
+                true
+            }
+            Some("portable") => false,
+            Some("auto") | Some("") => missing_wide_variants == 0,
+            Some(other) => {
+                tracing::warn!(
+                    value = other,
+                    "LARP_VIEW_HEAP is not portable, uncapped, or unset: using the pack's answer"
+                );
+                missing_wide_variants == 0
+            }
+            None => missing_wide_variants == 0,
+        };
+        let views = if wide && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
+            if wide {
+                tracing::warn!(
+                    "LARP_VIEW_HEAP asked for {UNCAPPED_VIEWS} views; the device refused that heap"
+                );
+            }
             PORTABLE_VIEWS
         };
         tracing::info!(
@@ -3847,6 +3889,9 @@ pub(super) fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
 mod tests {
     use super::*;
 
+    /// Typed buffer views of integer formats are marked in the table of
+    /// strides; float, normalized, raw and structured ones are not, and the
+    /// mark leaves the stride as it was. (After cool_fox 9a6c829d6.)
     #[test]
     fn integer_typed_buffer_views_are_marked_in_the_table_of_strides() {
         use larp_shader::emit::{VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};

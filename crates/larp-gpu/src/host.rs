@@ -2006,6 +2006,9 @@ fn create() -> windows::core::Result<Host> {
         if native {
             set_windows_identity(adapter.as_ref().and_then(|adapter| windows_pipeline_identity(adapter, pix)));
         }
+        if native {
+            set_windows_identity(adapter.as_ref().and_then(|adapter| windows_pipeline_identity(adapter, pix)));
+        }
         let (uma, cache_coherent_uma, uma_source) = {
             let mut arch1 = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
             let (mut is_uma, coherent, mut source) = if device
@@ -13385,6 +13388,7 @@ impl Meter {
             );
             crate::cardzones::report();
             crate::shadow::memory_line();
+            crate::memstats::maybe_log();
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }

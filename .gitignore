@@ -14,6 +14,16 @@
 linux.env
 *.local.env
 
+# Linux script build output, in case SETUP_WORK, RADV_DIR, or PROTON_PATCHED
+# points inside the checkout.
+/radv-build/
+/proton-build/
+/*-patched/
+/larp-radv
+/venv/
+*.orig
+*.rej
+
 # Local devenv / direnv state
 .devenv*
 .direnv/

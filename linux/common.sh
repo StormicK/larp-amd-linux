@@ -48,14 +48,16 @@ larp_load_config() {
   local -A saved_vals=()
   local var
 
-  # Preserve caller-provided environment overrides when sourcing linux.env defaults.
+  # Preserve every exported name when sourcing linux.env defaults, so a value
+  # set in the shell (PROTONPATH, VK_DRIVER_FILES, RADV_DIR, SETUP_WORK, ...)
+  # wins over the file, as the setup scripts tell the operator it does.
   while IFS= read -r var; do
     [[ -n "$var" ]] || continue
     if [[ -n "${!var+x}" ]]; then
       saved_names+=("$var")
       saved_vals["$var"]="${!var}"
     fi
-  done < <(compgen -e LARP_ || true; printf '%s\n' WINEPREFIX PROTONPATH GAMEID VKD3D_CONFIG RADV_EXPERIMENTAL)
+  done < <(compgen -e || true)
 
   if [[ -f "$cfg" && "$cfg" != "/dev/null" ]]; then
     local allexport_was=0
@@ -99,6 +101,17 @@ larp_load_config() {
   export LARP_LINUX_CACHE
   export LARP_LINUX_DLSS_DIR="${LARP_LINUX_DLSS_DIR:-$LARP_LINUX_DATA/dlss}"
   export LARP_LINUX_LOG="${LARP_LINUX_LOG:-$LARP_LINUX_DATA/play.log}"
+}
+
+# Refuses an override that would write build output into the checkout, where
+# `.larp-root` keeps game-derived files out.
+larp_require_outside_repo() {
+  local name="$1" path="$2" repo_root="$3"
+  if [[ -n "$path" ]] && larp_is_inside_repo "$path" "$repo_root"; then
+    printf 'error: %s (%s) must be outside the larp repo (%s) because of .larp-root.\n' \
+      "$name" "$path" "$repo_root" >&2
+    return 1
+  fi
 }
 
 larp_find_proton() {

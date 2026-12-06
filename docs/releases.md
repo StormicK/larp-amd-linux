@@ -1,6 +1,6 @@
 # Releases — which one do I download?
 
-Releases are on [GitHub](https://github.com/gamingwithhomie/larp/releases) and mirrored (same files) on [Codeberg](https://codeberg.org/gamingwithhomie/larp/releases).
+Releases are on [GitHub](https://github.com/gamingwithhomie/larp/releases) and mirrored (same files) on [Codeberg](https://codeberg.org/gamingwithhomie/larp/releases). This fork carries the AMD/Linux additions as source and is built locally ([linux.md](linux.md)); its own releases, if any, are at [StormicK/larp-amd-linux/releases](https://github.com/StormicK/larp-amd-linux/releases).
 
 ## Channels
 

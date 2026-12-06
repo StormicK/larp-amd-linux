@@ -40,7 +40,7 @@ while [[ $# -gt 0 ]]; do
     --dlss-dir)
       if [[ $# -lt 2 ]]; then
         printf 'error: --dlss-dir requires a directory argument.\n' >&2
-        exit 1
+        exit 2
       fi
       DLSS_SOURCE_ARG="$2"
       shift 2
@@ -60,10 +60,15 @@ while [[ $# -gt 0 ]]; do
     *)
       printf 'error: unknown option: %s\n' "$1" >&2
       usage >&2
-      exit 1
+      exit 2
       ;;
   esac
 done
+
+if [[ "$SKIP_D3DCOMPILER" -eq 1 && "$FORCE_D3DCOMPILER" -eq 1 ]]; then
+  printf 'error: --force-d3dcompiler contradicts --skip-d3dcompiler; choose one.\n' >&2
+  exit 2
+fi
 
 GPU_VENDOR="$(larp_detect_gpu)"
 PROTON_DIR="$(larp_find_proton || true)"
@@ -118,8 +123,12 @@ if [[ "${#missing_tools[@]}" -gt 0 ]]; then
 fi
 
 if [[ -z "$PROTON_DIR" ]]; then
-  printf 'error: no Steam Proton installation found.\n' >&2
-  printf 'Install Proton Experimental via Steam, or set PROTONPATH=/path/to/proton.\n' >&2
+  if [[ -n "${PROTONPATH:-}" ]]; then
+    printf 'error: PROTONPATH=%s does not contain a proton executable.\n' "$PROTONPATH" >&2
+  else
+    printf 'error: no Steam Proton installation found.\n' >&2
+    printf 'Install Proton Experimental via Steam, or set PROTONPATH=/path/to/proton.\n' >&2
+  fi
   exit 1
 fi
 
@@ -179,9 +188,14 @@ if [[ "$GPU_VENDOR" == "nvidia" ]]; then
   nv_wine_dir="$(larp_find_nvidia_wine_dir || true)"
   if [[ -n "$nv_wine_dir" ]]; then
     for dll in nvngx_dlssg.dll nvngx_dlssd.dll; do
-      if [[ ! -e "$LARP_LINUX_DLSS_DIR/$dll" && -e "$nv_wine_dir/$dll" ]]; then
+      # `-e` fails on a symlink whose target a driver update removed; `-L`
+      # still sees it, so the link is replaced instead of failing `ln -s`.
+      if [[ ! -e "$LARP_LINUX_DLSS_DIR/$dll" && ! -L "$LARP_LINUX_DLSS_DIR/$dll" && -e "$nv_wine_dir/$dll" ]]; then
         ln -s "$nv_wine_dir/$dll" "$LARP_LINUX_DLSS_DIR/$dll"
         printf 'Linked %s -> %s\n' "$LARP_LINUX_DLSS_DIR/$dll" "$nv_wine_dir/$dll"
+      elif [[ -L "$LARP_LINUX_DLSS_DIR/$dll" && ! -e "$LARP_LINUX_DLSS_DIR/$dll" && -e "$nv_wine_dir/$dll" ]]; then
+        ln -sfn "$nv_wine_dir/$dll" "$LARP_LINUX_DLSS_DIR/$dll"
+        printf 'Relinked dangling %s -> %s\n' "$LARP_LINUX_DLSS_DIR/$dll" "$nv_wine_dir/$dll"
       fi
     done
   fi
