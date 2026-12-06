@@ -120,6 +120,27 @@ cargo build --release -p larp
 # Then copy target\release\larp.exe into your Larp\bin\ folder!
 ```
 
+## Running on Linux (Proton / Wine)
+
+`larp` cross-compiles on Linux via `cargo-xwin` and runs under Proton (`umu-run`
++ `vkd3d-proton`). Users supply their own game files, Proton install, and
+optional GPU upscaler DLLs. See [docs/linux.md](docs/linux.md) for setup,
+`devenv` / `direnv` / Nix flake usage, and troubleshooting:
+
+```bash
+direnv allow      # optional: auto-loads devenv (or flake) on cd
+devenv shell -- larp-build --install-toolchain
+```
+
+Or run the standalone scripts directly:
+
+```bash
+./linux/build.sh --install-toolchain
+./linux/setup.sh
+./linux/run.sh /path/to/game/game_scarlett_master.exe
+```
+
+## License
 ---
 
 ## Credits & License
