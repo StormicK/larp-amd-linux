@@ -167,8 +167,6 @@ larp_find_proton() {
   local -A seen_roots=()
   local root vdf lib cand
 
-  local root cand
-
   # AMD: first a Proton that can turn FSR 3.1 into FSR 4 (PROTON_FSR4_UPGRADE)
   # and offer FSR's ML frame generation (an amdxc64.dll exporting
   # UpdateFfxApiProviderEx): GE-Proton 11, proton-cachyos. Proton
