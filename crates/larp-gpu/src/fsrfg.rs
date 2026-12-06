@@ -38,7 +38,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12GraphicsCommandList, ID3D12Resource};
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16B16A16_FLOAT};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+};
 use windows::core::Interface;
 
 use crate::ffx::{self, Header, OK, Resource};
@@ -55,6 +57,12 @@ const NO_SWAP_CHAIN: u32 = 1 << 3;
 /// `FFX_FRAMEGENERATION_VERSION`: the headers these descriptions are from
 /// (4.0.2).
 const HEADERS_VERSION: u32 = (4 << 22) | 2;
+/// The older version the signed SDK 2.4.0 DLLs on Linux register (the
+/// loader says `4.0.1 *`): asking 4.0.2 makes `ffxCreateContext` return
+/// `FFX_API_RETURN_ERROR_PARAMETER` (6) there, so creation is tried at
+/// 4.0.2 and then at 4.0.1. The provider version also decides which
+/// preparation descriptor it takes (see `Context::provider_old`).
+const FALLBACK_VERSION: u32 = (4 << 22) | 1;
 
 /// `FfxApiBackbufferTransferFunction`.
 const TRANSFER_SRGB: u32 = 0;
@@ -119,6 +127,18 @@ struct Prepare {
     forward: [f32; 3],
 }
 
+/// `ffxDispatchDescFrameGenerationPrepareCameraInfo`: chained to the old
+/// `Prepare` descriptor for FSR 3.1.4+ and the 4.0.1 provider, which does
+/// not take the camera in the preparation itself (that is `PrepareV2`).
+#[repr(C)]
+struct CameraInfo {
+    header: Header,
+    position: [f32; 3],
+    up: [f32; 3],
+    right: [f32; 3],
+    forward: [f32; 3],
+}
+
 /// `ffxDispatchDescFrameGeneration`.
 #[repr(C)]
 struct Generate {
@@ -154,6 +174,7 @@ const _: () = {
     assert!(std::mem::size_of::<CreateDesc>() == 40);
     assert!(std::mem::size_of::<Configure>() == 144);
     assert!(std::mem::size_of::<Prepare>() == 232);
+    assert!(std::mem::size_of::<CameraInfo>() == 64);
     assert!(std::mem::size_of::<Generate>() == 312);
 };
 
@@ -174,11 +195,12 @@ pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_out
     flags
 }
 
-/// The swap chain's colour space is left at DXGI's default, which for a
-/// half-float picture is linear scRGB: the one picture format of ours that
-/// is high dynamic range.
+/// The picture formats whose colour data is high dynamic range: half-float
+/// (linear scRGB) and 10-bit R10G10B10A2 (HDR10). The title's FSR context
+/// reports `hdr=true` for the latter; leaving the flag off generated black
+/// frames.
 fn hdr(picture: DXGI_FORMAT) -> bool {
-    picture == DXGI_FORMAT_R16G16B16A16_FLOAT
+    matches!(picture, DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R10G10B10A2_UNORM)
 }
 
 /// A frame generation context of the runtime's.
@@ -190,6 +212,9 @@ pub(crate) struct Context {
     next: AtomicU64,
     /// The version the runtime runs for it, as it names it.
     pub(crate) provider: String,
+    /// The provider is older than 4.0.2: it takes the older `Prepare`
+    /// descriptor, not `PrepareV2`.
+    old_provider: bool,
     /// The card memory it took, in bytes (0: not said).
     pub(crate) memory: u64,
 }
@@ -277,7 +302,14 @@ impl Context {
         let mut handle: ffx::Context = std::ptr::null_mut();
         // SAFETY: a chain of descriptions that live until the call returns;
         // no allocation callbacks.
-        let result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
+        let mut result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
+        if result != OK {
+            // The signed SDK 2.4.0 DLLs on Linux register frame generation as
+            // 4.0.1; a 4.0.1 provider refuses the 4.0.2 version descriptor.
+            version.version = FALLBACK_VERSION;
+            handle = std::ptr::null_mut();
+            result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
+        }
         if result != OK || handle.is_null() {
             return Err(format!("the context could not be made (FidelityFX {result})"));
         }
@@ -290,7 +322,8 @@ impl Context {
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { library, handle, next: AtomicU64::new(0), provider, memory })
+        let old_provider = provider.split_whitespace().next().is_some_and(|v| v != "4.0.2" && !v.starts_with("4.1"));
+        Ok(Context { library, handle, next: AtomicU64::new(0), provider, old_provider, memory })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
@@ -321,12 +354,20 @@ impl Context {
         if result != OK {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
-        let prepare = Prepare {
+        let mut camera = CameraInfo {
+            header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO),
+            position: f.position,
+            up: f.up,
+            right: f.right,
+            forward: f.forward,
+        };
+        let mut prepare = Prepare {
             header: Header::new(match self.library {
-                ffx::Library::Amd => ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2,
-                // The first preparation's fields: the start of this one
-                // (module comment).
-                ffx::Library::Ditto => ffx::DISPATCH_FRAMEGENERATION_PREPARE,
+                ffx::Library::Amd if !self.old_provider => ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2,
+                // The first preparation's fields are the start of this one
+                // (module comment); a 4.0.1 provider takes them too, with the
+                // camera in the descriptor chained below.
+                ffx::Library::Amd | ffx::Library::Ditto => ffx::DISPATCH_FRAMEGENERATION_PREPARE,
             }),
             frame,
             flags: NO_SWAP_CHAIN,
@@ -348,6 +389,10 @@ impl Context {
             right: f.right,
             forward: f.forward,
         };
+        if self.library == ffx::Library::Amd && self.old_provider {
+            // FSR 3.1.4+/4.0.1: the camera travels in its own descriptor.
+            prepare.header.next = &mut camera.header;
+        }
         // SAFETY: as above; an open list of ours and live textures.
         let result = unsafe { (api.dispatch)(&mut handle, &prepare.header) };
         if result != OK {
