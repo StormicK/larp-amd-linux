@@ -217,8 +217,10 @@ Notes for this setup:
 - Switching back to the patched Proton (wineserver view tree + ntdll) means
   commenting the GE `PROTONPATH` line; FSR 4 then falls back to 3.1 (the
   patched Experimental does not carry FSR 4).
-- The Anti-Lag 2 trial was removed: it needs AMD's driver extension and is
-  not part of this fork.
+- **Anti-Lag 2 is available and off by default**: `F10 -> Frames -> Latency`
+  or `LARP_ANTILAG2=1` (Windows AMD driver extension; it turns itself off
+  while frame generation runs). On this GE-Proton setup it initializes via
+  `amdxc64.dll` and logs `Anti-Lag 2 active`; no effect is measured.
 
 ---
 
