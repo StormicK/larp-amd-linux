@@ -5,6 +5,7 @@ crates/larp-shader/src/**/*.rs text eol=lf
 crates/larp-gpu/src/shader_cache.rs text eol=lf
 # Shell scripts must never ship with CRLF (env: 'bash\r': No such file or directory).
 linux/*.sh text eol=lf
+linux/tests/*.sh text eol=lf
 linux/*.env text eol=lf
 docs/*.md text eol=lf
 # git apply is checked by sha256 in the setup scripts: CRLF would force rebuilds.
