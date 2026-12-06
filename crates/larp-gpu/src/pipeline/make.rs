@@ -2573,6 +2573,22 @@ mod tests {
     }
 
     #[test]
+    fn a_first_compiler_crash_is_a_strike_that_leaves_nothing_out() {
+        let key = "0123456789abcdef0123456789abcdef";
+        let fp = "8899aabbccddeeff";
+        let strike = strike_line(key, fp, "[\"aa\", \"bb\"]");
+        // A strike alone quarantines nothing, for this reader and older ones.
+        assert!(parse_bad_keys(&strike, fp).is_empty());
+        assert!(has_strike(&strike, key, fp));
+        // Another fingerprint or key: not the same strike.
+        assert!(!has_strike(&strike, key, "0011223344556677"));
+        assert!(!has_strike(&strike, "ffffffffffffffffffffffffffffffff", fp));
+        // The second crash's entry, with the strike before it, lists the key.
+        let both = format!("{strike}\n{}\n", format_bad_entry(key, fp, "ended the compiler in two runs"));
+        assert_eq!(parse_bad_keys(&both, fp), HashSet::from([key.to_owned()]));
+    }
+
+    #[test]
     fn quad_mask_variants_skip_wait_budget_while_normal_pipelines_keep_dropped_once_guard() {
         let b = Some(Duration::from_millis(8));
         // Unset budget always keeps the default path.
@@ -2595,21 +2611,5 @@ mod tests {
             BudgetedWait::Wait(Duration::from_millis(8))
         );
         assert_eq!(budgeted_wait(false, false, true, b), BudgetedWait::DefaultPath);
-    }
-
-    #[test]
-    fn a_first_compiler_crash_is_a_strike_that_leaves_nothing_out() {
-        let key = "0123456789abcdef0123456789abcdef";
-        let fp = "8899aabbccddeeff";
-        let strike = strike_line(key, fp, "[\"aa\", \"bb\"]");
-        // A strike alone quarantines nothing, for this reader and older ones.
-        assert!(parse_bad_keys(&strike, fp).is_empty());
-        assert!(has_strike(&strike, key, fp));
-        // Another fingerprint or key: not the same strike.
-        assert!(!has_strike(&strike, key, "0011223344556677"));
-        assert!(!has_strike(&strike, "ffffffffffffffffffffffffffffffff", fp));
-        // The second crash's entry, with the strike before it, lists the key.
-        let both = format!("{strike}\n{}\n", format_bad_entry(key, fp, "ended the compiler in two runs"));
-        assert_eq!(parse_bad_keys(&both, fp), HashSet::from([key.to_owned()]));
     }
 }
