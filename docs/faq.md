@@ -25,19 +25,19 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 
 ### 3. How do I go Fullscreen?
 - Press **`Alt + Enter`** at any time in-game to toggle Borderless Fullscreen.
-- Or, in Enhanced `larp.exe`, add `$env:LARP_DISPLAY_MODE = 'borderless'` inside `Larp\bin\launch.ps1` to start in Borderless Fullscreen automatically every time.
+- Or, in LarpCity's `larp.exe`, add `$env:LARP_DISPLAY_MODE = 'borderless'` inside `Larp\bin\launch.ps1` to start in Borderless Fullscreen automatically every time.
 
 ---
 
 ### 4. I don't see `series-s.cmd`, `series-x.cmd`, or `configure.cmd`!
 Two possibilities:
 1. **Windows hides file extensions by default:** Look for files simply named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons) in your `Larp\` folder.
-2. **You downloaded the GitHub *Source code* ZIP instead of the release FULL ZIP:** Always download the **`...-FULL.zip`** asset from [**Releases**](https://github.com/gamingwithhomie/larp/releases/latest) (not "Source code (zip)"). The FULL zip contains the complete `Larp\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\larp.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, and `bin\shader-replace\`). Use the smaller **`...-UPDATE.zip`** only when updating an existing `Larp\` folder.
+2. **You downloaded the GitHub *Source code* ZIP instead of the release FULL ZIP:** Always download the **`...-FULL.zip`** asset from [**Releases**](https://github.com/larpcity/larp/releases/latest) (not "Source code (zip)"). The FULL zip contains the complete `Larp\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\larp.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, and `bin\shader-replace\`). Use the smaller **`...-UPDATE.zip`** only when updating an existing `Larp\` folder.
 
 ---
 
 ### 5. Do I still need NVIDIA Profile Inspector? Why did Profile Inspector not stop my crashes?
-- **With Enhanced `larp.exe`:** **No** — just run `& "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
+- **With LarpCity's `larp.exe`:** **No** — just run `& "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
 - **Why manual Profile Inspector failed for many people:** Early guides copied from older builds told users to add `victory.exe` in step 10 instead of **`larp.exe`**! Because the executable is named **`larp.exe`**, adding `victory.exe` leaves `larp.exe` at the default 512 MiB heap (our startup `[advisor]` warns you if `larp.exe` is still at 512 MiB).
 - **Manual NVIDIA Profile Inspector steps (if using stock `larp.exe`):**
   1. Open `nvidiaProfileInspector.exe`, click **Create new profile** (sun/star icon), name it `larp`.

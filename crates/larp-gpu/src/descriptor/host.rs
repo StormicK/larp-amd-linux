@@ -317,6 +317,33 @@ pub(crate) fn probe_view_limit() {
                         NodeMask: 0,
                     })
             };
+            if let Err(error) = &made {
+                let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+                // SAFETY: options is the correctly sized writable options structure.
+                let reported = unsafe {
+                    host.device.CheckFeatureSupport(
+                        D3D12_FEATURE_D3D12_OPTIONS,
+                        (&raw mut options).cast(),
+                        size_of_val(&options) as u32,
+                    )
+                };
+                let mut limits = D3D12_FEATURE_DATA_D3D12_OPTIONS19::default();
+                // SAFETY: limits is the correctly sized writable options19 structure.
+                let limits_reported = unsafe {
+                    host.device.CheckFeatureSupport(
+                        D3D12_FEATURE_D3D12_OPTIONS19,
+                        (&raw mut limits).cast(),
+                        size_of_val(&limits) as u32,
+                    )
+                };
+                tracing::info!(
+                    views = count,
+                    hresult = format_args!("{:#010x}", error.code().0 as u32),
+                    resource_binding_tier = ?reported.ok().map(|_| options.ResourceBindingTier.0),
+                    max_view_descriptors = ?limits_reported.ok().map(|_| limits.MaxViewDescriptorHeapSize),
+                    "host shader-visible descriptor heap allocation failed"
+                );
+            }
             made.is_ok()
         };
         // Port of iceboerg00/larp-amd (45cc4f60): replacement shaders
@@ -4636,6 +4663,32 @@ mod tests {
     fn the_host_takes_every_null_view_description() {
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         use windows::core::Interface;
+        // Turning the debug layer on removes every device the process has
+        // made already, the host's that the other hardware tests share among
+        // them, and every later one then fails to make a device (0x887A0007).
+        // So this runs in a process of its own.
+        const CHILD: &str = "LARP_TEST_DEBUG_LAYER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out =
+                std::process::Command::new(std::env::current_exe().expect("this test binary"))
+                    .args([
+                        "--exact",
+                        "descriptor::host::tests::the_host_takes_every_null_view_description",
+                        "--ignored",
+                        "--test-threads=1",
+                    ])
+                    .env(CHILD, "1")
+                    .output()
+                    .expect("the test binary started again");
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            // One test run: a name that matches none passes with 0.
+            assert!(out.status.success() && said.contains("1 passed;"), "{said}");
+            return;
+        }
         // SAFETY: plain D3D12 calls on objects made here; slot 0 of the heap.
         unsafe {
             let mut debug: Option<ID3D12Debug> = None;
