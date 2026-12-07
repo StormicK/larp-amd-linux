@@ -504,7 +504,7 @@ fn write_records<'a>(
 }
 
 fn append_shaders(path: &Path, whole: u64, shaders: &[Arc<Shader>]) -> io::Result<u64> {
-    append(path, whole, SHADERS_TAG, shaders.iter().map(|shader| shader.container.as_slice()))
+    append(path, whole, SHADERS_TAG, shaders.iter().map(|shader| &*shader.container))
 }
 
 /// Appends what was put aside and the files lack: the containers first,
@@ -1685,7 +1685,7 @@ mod seed_tests {
 
             let mut stored = Vec::new();
             visit_shaders(&std::fs::read(&path).unwrap(), |_, body| stored.push(body.to_vec()));
-            assert_eq!(stored, [b.container.clone(), a.container.clone()], "mode={mode}: A written again");
+            assert_eq!(stored, [b.container.to_vec(), a.container.to_vec()], "mode={mode}: A written again");
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
